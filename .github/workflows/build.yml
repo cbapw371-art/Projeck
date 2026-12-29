@@ -1,1 +1,71 @@
-
+name: Concat Lite APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ["source-*.zip"]
+concurrency:
+  group: concat-lite
+  cancel-in-progress: true
+env:
+  T: aarch64-linux-android
+  GGML_NATIVE: "OFF"
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buka source ZIP
+        run: |
+          test -f source-1.zip && test -f source-2.zip && test -f source-3.zip
+          for z in source-*.zip; do unzip -qo "$z"; done
+          chmod +x android-native/gradlew android-native/*.sh src/scripts/*.sh
+      - id: tc
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.tc.outputs.channel }}
+          targets: aarch64-linux-android
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: cargo-ndk
+      - run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+      - id: ffmpeg
+        uses: actions/cache/restore@v4
+        with:
+          path: src/vendor/ffmpeg/${{ env.T }}
+          key: ffmpeg-${{ env.T }}-${{ hashFiles('src/scripts/ffmpeg-mobile.sh') }}
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: src/scripts/ffmpeg-mobile.sh $T
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src/vendor/ffmpeg/${{ env.T }}
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+      - run: src/scripts/android-libs.sh $T
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          key: ${{ env.T }}
+      - name: Swap untuk linking
+        run: |
+          sudo fallocate -l 12G /mnt/build.swap
+          sudo chmod 600 /mnt/build.swap
+          sudo mkswap /mnt/build.swap
+          sudo swapon /mnt/build.swap
+      - name: Kunci tanda tangan tetap (supaya bisa update)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: concat-lite-keystore
+      - run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Build APK
+        run: |
+          android-native/build-rust.sh release $T
+          cd android-native
+          ./gradlew --no-daemon assembleRelease -Pabis=arm64-v8a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ConcatLite-apk
+          path: android-native/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
