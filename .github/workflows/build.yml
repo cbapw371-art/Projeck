@@ -1,71 +1,121 @@
-name: Concat Lite APK
+name: APK Maou Cut
 on:
   workflow_dispatch:
   push:
-    paths: ["source-*.zip"]
-concurrency:
-  group: concat-lite
-  cancel-in-progress: true
+    branches: [main, master]
+    paths: ["*.zip", ".github/workflows/build.yml"]
+permissions:
+  contents: read
 env:
-  T: aarch64-linux-android
-  GGML_NATIVE: "OFF"
+  RUSTUP_TOOLCHAIN: 1.101.0
+  NDK: 28.2.13676358
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  apk:
+  ffmpeg:
+    name: FFmpeg ringan
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    continue-on-error: true
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - name: Buka source ZIP
+      - uses: actions/checkout@v7
+      - name: Buka zip kode sumber
         run: |
-          test -f source-1.zip && test -f source-2.zip && test -f source-3.zip
-          for z in source-*.zip; do unzip -qo "$z"; done
-          chmod +x android-native/gradlew android-native/*.sh src/scripts/*.sh
-      - id: tc
-        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+          ZIP=$(find . -maxdepth 1 -iname 'MaouCut*.zip' | sort | tail -1)
+          if [ -z "$ZIP" ]; then ZIP=$(find . -maxdepth 1 -iname '*.zip' | sort | tail -1); fi
+          if [ -z "$ZIP" ]; then echo "::error::File zip kode sumber tidak ada di halaman utama repo"; exit 1; fi
+          echo "Memakai $ZIP"
+          unzip -q -o "$ZIP" -d _isi
+          ASAL=$(find _isi -name Cargo.toml -exec dirname {} \; | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$ASAL" ] || [ ! -f "$ASAL/alat/ffmpeg_ringan.sh" ]; then echo "::error::Zip ini bukan kode sumber Maou Cut"; exit 1; fi
+          cp -a "$ASAL/." .
+          rm -rf _isi
+      - uses: actions/cache@v6
+        id: simpanan
         with:
-          toolchain: ${{ steps.tc.outputs.channel }}
-          targets: aarch64-linux-android
-      - uses: taiki-e/cache-cargo-install-action@v3
-        with:
-          tool: cargo-ndk
-      - run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
-      - id: ffmpeg
-        uses: actions/cache/restore@v4
-        with:
-          path: src/vendor/ffmpeg/${{ env.T }}
-          key: ffmpeg-${{ env.T }}-${{ hashFiles('src/scripts/ffmpeg-mobile.sh') }}
-      - if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: src/scripts/ffmpeg-mobile.sh $T
-      - if: steps.ffmpeg.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: src/vendor/ffmpeg/${{ env.T }}
-          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
-      - run: src/scripts/android-libs.sh $T
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src
-          key: ${{ env.T }}
-      - name: Swap untuk linking
+          path: ffmpeg-ringan
+          key: ffmpeg-${{ hashFiles('alat/ffmpeg_ringan.sh') }}
+      - if: steps.simpanan.outputs.cache-hit != 'true'
         run: |
-          sudo fallocate -l 12G /mnt/build.swap
-          sudo chmod 600 /mnt/build.swap
-          sudo mkswap /mnt/build.swap
-          sudo swapon /mnt/build.swap
-      - name: Kunci tanda tangan tetap (supaya bisa update)
-        uses: actions/cache@v4
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf automake libtool pkg-config cmake
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null || true
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK" bash alat/ffmpeg_ringan.sh ffmpeg-ringan
+      - uses: actions/upload-artifact@v7
         with:
-          path: ~/.android/debug.keystore
-          key: concat-lite-keystore
-      - run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-      - name: Build APK
+          name: ffmpeg-ringan
+          path: ffmpeg-ringan
+          if-no-files-found: error
+
+  apk:
+    name: APK arm64 (Android 8.1+)
+    needs: ffmpeg
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: Buka zip kode sumber
         run: |
-          android-native/build-rust.sh release $T
-          cd android-native
-          ./gradlew --no-daemon assembleRelease -Pabis=arm64-v8a
-      - uses: actions/upload-artifact@v4
+          ZIP=$(find . -maxdepth 1 -iname 'MaouCut*.zip' | sort | tail -1)
+          if [ -z "$ZIP" ]; then ZIP=$(find . -maxdepth 1 -iname '*.zip' | sort | tail -1); fi
+          if [ -z "$ZIP" ]; then echo "::error::File zip kode sumber tidak ada di halaman utama repo"; exit 1; fi
+          echo "Memakai $ZIP"
+          unzip -q -o "$ZIP" -d _isi
+          ASAL=$(find _isi -name Cargo.toml -exec dirname {} \; | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$ASAL" ] || [ ! -f "$ASAL/alat/ffmpeg_ringan.sh" ]; then echo "::error::Zip ini bukan kode sumber Maou Cut"; exit 1; fi
+          cp -a "$ASAL/." .
+          rm -rf _isi
+      - uses: actions/cache@v6
         with:
-          name: ConcatLite-apk
-          path: android-native/app/build/outputs/apk/release/app-release.apk
+          path: |
+            ~/.cargo/registry
+            target/hp/aarch64-linux-android
+          key: maoucut-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: maoucut-
+      - name: Bahan (FFmpeg, whisper, model)
+        run: |
+          TAG=$(python -c 'import json; print(json.load(open("alat/bahan.json"))["tag"])')
+          curl -sSfL --retry 3 -o cancut-bahan.zip "https://github.com/thumanggors/cancut/releases/download/$TAG/cancut-bahan.zip"
+          python alat/bahan.py buka cancut-bahan.zip
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: ffmpeg-ringan
+          path: ffmpeg-ringan
+      - name: Ringkas bahan
+        run: python alat/ringkas.py ffmpeg-ringan
+      - name: Alat Android dan Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-linux-android
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat"
+          yes | "$S" --licenses > /dev/null || true
+          "$S" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK" > /dev/null
+          echo "CANCUT_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "CANCUT_JDK=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Buat dan tandatangani APK
+        env:
+          ANDROID_P12: ${{ secrets.ANDROID_P12 }}
+          ANDROID_SANDI: ${{ secrets.ANDROID_SANDI }}
+        run: |
+          mkdir -p rahasia
+          if [ -n "$ANDROID_P12" ]; then
+            printf '%s' "$ANDROID_P12" | base64 -d > rahasia/android.p12
+            printf '%s' "$ANDROID_SANDI" > rahasia/android-sandi.txt
+          else
+            SANDI=$(openssl rand -hex 16)
+            printf '%s' "$SANDI" > rahasia/android-sandi.txt
+            "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore rahasia/android.p12 -storetype PKCS12 -storepass "$SANDI" \
+              -alias maoucut -keyalg RSA -keysize 3072 -validity 18250 -dname CN=MaouCut
+            echo "::warning::Kunci tanda tangan sementara. Sebelum memasang build berikutnya, hapus dulu aplikasi lama (ekspor proyek penting)."
+          fi
+          python android/buat.py --tanpa-daftar --versi "1.0.${{ github.run_number }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MaouCut-apk
+          path: dist/MaouCut-*.apk
+          compression-level: 0
           if-no-files-found: error
