@@ -27,7 +27,11 @@ jobs:
       - name: Buka ZIP dan siapkan source
         run: |
           set -e
-          ZIP=$(ls repo/*.zip | head -n 1)
+          ZIP=""
+          for z in repo/*.zip; do
+            if unzip -Z1 "$z" | grep -qE '^([^/]+/){0,2}apply\.py$' && unzip -p "$z" '*apply.py' | grep -qi 'absentmotion'; then ZIP="$z"; break; fi
+          done
+          [ -n "$ZIP" ] || { echo "MaouCut_lite.zip tidak ada di repo"; ls repo; exit 1; }
           echo "ZIP: $ZIP"
           mkdir unzipped && unzip -q "$ZIP" -d unzipped
           UPSTREAM=https://github.com/Comett1225/AbsentMotion.git
