@@ -1,0 +1,84 @@
+name: Build Maou Cut dari ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['**.zip']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_NDK: /opt/android-sdk/ndk/30.0.16248370
+    steps:
+      - name: Pasang paket
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl unzip xz-utils bzip2 python3 python3-pil build-essential clang lld ninja-build openjdk-21-jdk-headless
+
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Buka ZIP dan siapkan source
+        run: |
+          set -e
+          ZIP=$(ls repo/*.zip | head -n 1)
+          echo "ZIP: $ZIP"
+          mkdir unzipped && unzip -q "$ZIP" -d unzipped
+          UPSTREAM=https://github.com/Comett1225/AbsentMotion.git
+          COMMIT=fc2979a
+          APPLY=$(find unzipped -maxdepth 3 -name apply.py | head -n 1)
+          GRADLEW=$(find unzipped -maxdepth 3 -name gradlew | head -n 1)
+          git config --global --add safe.directory '*'
+          git clone --filter=blob:none "$UPSTREAM" upstream
+          git -C upstream checkout -q "$COMMIT"
+          git -C upstream submodule update --init --recursive --depth 1
+          if [ -n "$APPLY" ]; then
+            mv upstream src
+            python3 -I "$APPLY" "$PWD/src"
+            cp "$(dirname "$APPLY")/maoucut.jks" src/
+          elif [ -n "$GRADLEW" ]; then
+            mv "$(dirname "$GRADLEW")" src
+            for m in FFamp ncnn whisper.cpp; do
+              if [ -z "$(ls -A src/third_party/$m 2>/dev/null)" ]; then
+                rm -rf "src/third_party/$m"; cp -r "upstream/third_party/$m" "src/third_party/$m"
+              fi
+            done
+          else
+            echo "ZIP tidak berisi apply.py atau gradlew"; exit 1
+          fi
+          if [ -f src/maoucut.jks ]; then
+            printf 'storeFile=maoucut.jks\nstorePassword=maoucut123\nkeyAlias=maoucut\nkeyPassword=maoucut123\n' > src/signing.properties
+          fi
+
+      - name: Pasang Android SDK
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.31.6" "ndk;30.0.16248370"
+
+      - name: Build Skia (lama, sabar)
+        working-directory: src
+        run: |
+          chmod +x gradlew tools/*.sh
+          rm -rf third_party/whisper.cpp/models third_party/whisper.cpp/examples third_party/whisper.cpp/bindings third_party/ncnn/examples third_party/ncnn/benchmark third_party/ncnn/python third_party/ncnn/images
+          echo 'org.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64' >> gradle.properties
+          tools/build_skia.sh compat32
+
+      - name: Build APK 32-bit (Android 8+)
+        working-directory: src
+        run: ./gradlew :app:assembleCompat32Release --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaouCut-apk
+          path: src/android/build/outputs/apk/compat32/release/*.apk
+          if-no-files-found: error
