@@ -9,6 +9,13 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: compat32, task: Compat32, abi: arm32 }
+          - { variant: compat, task: Compat, abi: arm64 }
+    name: APK ${{ matrix.abi }}
     container: debian:trixie
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -75,14 +82,14 @@ jobs:
           chmod +x gradlew tools/*.sh
           rm -rf third_party/whisper.cpp/models third_party/whisper.cpp/examples third_party/whisper.cpp/bindings third_party/ncnn/examples third_party/ncnn/benchmark third_party/ncnn/python third_party/ncnn/images
           echo 'org.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64' >> gradle.properties
-          tools/build_skia.sh compat32
+          tools/build_skia.sh ${{ matrix.variant }}
 
-      - name: Build APK 32-bit (Android 8+)
+      - name: Build APK ${{ matrix.abi }} (Android 8+)
         working-directory: src
-        run: ./gradlew :app:assembleCompat32Release --no-daemon
+        run: ./gradlew :app:assemble${{ matrix.task }}Release --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MaouCut-apk
-          path: src/android/build/outputs/apk/compat32/release/*.apk
+          name: MaouCut-${{ matrix.abi }}
+          path: src/android/build/outputs/apk/${{ matrix.variant }}/release/*.apk
           if-no-files-found: error
