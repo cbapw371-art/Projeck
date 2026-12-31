@@ -1,0 +1,24 @@
+name: APK Maou Web
+on: workflow_dispatch
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - name: Build
+        run: |
+          unzip -q MaouWeb.zip -d p && cd p
+          T=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          J=$ANDROID_HOME/platforms/android-34/android.jar
+          $T/aapt2 compile --dir res -o res.zip
+          $T/aapt2 link -I $J --manifest AndroidManifest.xml res.zip -o base.apk --min-sdk-version 27 --target-sdk-version 34
+          javac -encoding utf-8 --release 8 -cp $J -d kelas src/com/maou/web/*.java
+          $T/d8 --release --min-api 27 --lib $J --output . $(find kelas -name '*.class')
+          zip -q base.apk classes.dex
+          $T/zipalign -f 4 base.apk rata.apk
+          keytool -genkeypair -keystore k.p12 -storetype PKCS12 -storepass sementara -alias a -keyalg RSA -keysize 2048 -validity 9000 -dname CN=Maou
+          $T/apksigner sign --ks k.p12 --ks-pass pass:sementara --out ../MaouWeb.apk rata.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: MaouWeb-apk, path: MaouWeb.apk}
